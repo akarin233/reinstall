@@ -4704,10 +4704,12 @@ udhcpc() { return 1; }
 udhcpc6() { return 1; }
 dhcp6c() { return 1; }
 timeout() { shift; "$@"; }
-echo 0 >"/proc/sys/net/ipv6/conf/$ethx/accept_ra" 2>/dev/null || true
-echo 0 >"/proc/sys/net/ipv6/conf/$ethx/autoconf" 2>/dev/null || true
-should_disable_accept_ra=true
-should_disable_autoconf=true
+if [ -n "$ipv6_addr" ] && [ -n "$ipv6_gateway" ]; then
+    echo 0 >"/proc/sys/net/ipv6/conf/$ethx/accept_ra" 2>/dev/null || true
+    echo 0 >"/proc/sys/net/ipv6/conf/$ethx/autoconf" 2>/dev/null || true
+    should_disable_accept_ra=true
+    should_disable_autoconf=true
+fi
 EOF
     fi
 
