@@ -825,7 +825,7 @@ is_in_china() {
 # 有 dhcpv4 不等于有网关，例如 vultr 纯 ipv6
 # 没有 dhcpv4 不等于是静态ip，可能是没有 ip
 is_dhcpv4() {
-    if ! is_ipv4_has_internet || should_disable_dhcpv4; then
+    if ! is_ipv4_has_internet || should_disable_dhcpv4 || [ "$force_static" = 1 ]; then
         return 1
     fi
 
@@ -835,7 +835,7 @@ is_dhcpv4() {
 }
 
 is_staticv4() {
-    if ! is_ipv4_has_internet; then
+    if ! is_ipv4_has_internet && [ "$force_static" != 1 ]; then
         return 1
     fi
 
@@ -850,7 +850,7 @@ is_staticv4() {
 }
 
 is_staticv6() {
-    if ! is_ipv6_has_internet; then
+    if ! is_ipv6_has_internet && [ "$force_static" != 1 ]; then
         return 1
     fi
 
@@ -865,6 +865,9 @@ is_staticv6() {
 }
 
 is_dhcpv6_or_slaac() {
+    if [ "$force_static" = 1 ]; then
+        return 1
+    fi
     get_netconf_to dhcpv6_or_slaac
     # shellcheck disable=SC2154
     [ "$dhcpv6_or_slaac" = 1 ]
@@ -1349,15 +1352,9 @@ iface $ethx inet static
     address $ipv4_addr
     gateway $ipv4_gateway
 EOF
-            fi
-            # dns
-            if should_add_ipv4_static_dns &&
-                list=$(get_current_dns 4); then
-                for dns in $list; do
-                    cat <<EOF >>$conf_file
-    dns-nameservers $dns
-EOF
-                done
+                if [ -n "$mtu" ]; then
+                    echo "    mtu $mtu" >>$conf_file
+                fi
             fi
         fi
 
@@ -1421,15 +1418,6 @@ EOF
             { should_disable_accept_ra || should_disable_autoconf; } &&
             [ "$distro" != alpine ]; then
             echo "iface $ethx inet6 manual" >>$conf_file
-        fi
-        # dns
-        # 有 ipv6 但需设置 dns 的情况
-        if should_add_ipv6_static_dns; then
-            for dns in $(get_current_dns 6); do
-                cat <<EOF >>$conf_file
-    dns-nameserver $dns
-EOF
-            done
         fi
 
         # 禁用 ra
