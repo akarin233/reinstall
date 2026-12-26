@@ -3977,7 +3977,7 @@ build_extra_cmdline() {
     # 会将 extra.xxx=yyy 写入新系统的 /etc/modprobe.d/local.conf
     # https://answers.launchpad.net/ubuntu/+question/249456
     # https://salsa.debian.org/installer-team/rootskel/-/blob/master/src/lib/debian-installer-startup.d/S02module-params?ref_type=heads
-    for key in confhome hold force_boot_mode force_cn cloud_image no_cloud_kernel main_disk \
+    for key in confhome hold force_boot_mode force_cn cloud_image no_cloud_kernel force_static force_dhcp mtu main_disk \
         force_old_windows_setup no_auto_drivers no_lockout_threshold \
         elts deb_mirror \
         username ssh_port rdp_port web_port web_path allow_ping hostname dns; do
@@ -4544,6 +4544,8 @@ EOF
     insert_into_file $initrd_dir/trans.sh after '^: main' <<EOF
         distro=$nextos_distro
         releasever=$nextos_releasever
+        force_static=$force_static
+        mtu=$mtu
         create_ifupdown_config /etc/network/interfaces
         exit
 EOF
@@ -4757,15 +4759,26 @@ get_ip_conf_cmd() {
     collect_netconf >&2
     is_in_china && is_in_china=true || is_in_china=false
 
+    local net_ipv4_addr=$ipv4_addr net_ipv4_gateway=$ipv4_gateway
+    local net_ipv6_addr=$ipv6_addr net_ipv6_gateway=$ipv6_gateway
+    local net_ipv6_extra=$ipv6_extra_addrs
+    if [ "$force_dhcp" = 1 ]; then
+        net_ipv4_addr=
+        net_ipv4_gateway=
+        net_ipv6_addr=
+        net_ipv6_gateway=
+        net_ipv6_extra=
+    fi
+
     sh=/initrd-network.sh
     if is_found_ipv4_netconf && is_found_ipv6_netconf && [ "$ipv4_mac" = "$ipv6_mac" ]; then
-        echo "'$sh' '$ipv4_mac' '$ipv4_addr' '$ipv4_gateway' '$ipv6_addr' '$ipv6_gateway' '$is_in_china' '$ipv6_extra_addrs' '$dns'"
+        echo "'$sh' '$ipv4_mac' '$net_ipv4_addr' '$net_ipv4_gateway' '$net_ipv6_addr' '$net_ipv6_gateway' '$is_in_china' '$net_ipv6_extra' '$dns'"
     else
         if is_found_ipv4_netconf; then
-            echo "'$sh' '$ipv4_mac' '$ipv4_addr' '$ipv4_gateway' '' '' '$is_in_china' '' '$dns'"
+            echo "'$sh' '$ipv4_mac' '$net_ipv4_addr' '$net_ipv4_gateway' '' '' '$is_in_china' '' '$dns'"
         fi
         if is_found_ipv6_netconf; then
-            echo "'$sh' '$ipv6_mac' '' '' '$ipv6_addr' '$ipv6_gateway' '$is_in_china' '$ipv6_extra_addrs' '$dns'"
+            echo "'$sh' '$ipv6_mac' '' '' '$net_ipv6_addr' '$net_ipv6_gateway' '$is_in_china' '$net_ipv6_extra' '$dns'"
         fi
     fi
 }
@@ -4924,6 +4937,27 @@ This script is outdated, please download reinstall.sh again.
 
     curl -Lo $initrd_dir/initrd-network.sh $confhome/initrd-network.sh
     chmod a+x $initrd_dir/trans.sh $initrd_dir/initrd-network.sh
+
+    if [ "$force_static" = 1 ]; then
+        insert_into_file $initrd_dir/initrd-network.sh before '^ip link set dev "\$ethx" up$' <<'EOF'
+udhcpc() { return 1; }
+udhcpc6() { return 1; }
+dhcp6c() { return 1; }
+timeout() { shift; "$@"; }
+if [ -n "$ipv6_addr" ] && [ -n "$ipv6_gateway" ]; then
+    echo 0 >"/proc/sys/net/ipv6/conf/$ethx/accept_ra" 2>/dev/null || true
+    echo 0 >"/proc/sys/net/ipv6/conf/$ethx/autoconf" 2>/dev/null || true
+    should_disable_accept_ra=true
+    should_disable_autoconf=true
+fi
+EOF
+    fi
+
+    if [ -n "$mtu" ]; then
+        insert_into_file $initrd_dir/initrd-network.sh after '^ip link set dev "\$ethx" up$' <<EOF
+ip link set dev "\$ethx" mtu $mtu
+EOF
+    fi
 
     # 用户指定主机名/DNS 由 trans.sh / initrd-network.sh / debian.cfg 原生处理，
     # 这里只通过 extra_* 内核参数传值，不再注入修改上游脚本
@@ -5402,6 +5436,9 @@ web-port:|http-port:
 frpc-conf:|frpc-config:
 hold:
 target-disk:
+static
+dhcp
+mtu:
 EOF
 
     cat <<EOF |
@@ -5656,6 +5693,20 @@ while true; do
     --no-cloud-kernel)
         no_cloud_kernel=1
         shift
+        ;;
+    --static)
+        force_static=1
+        shift
+        ;;
+    --dhcp)
+        force_dhcp=1
+        shift
+        ;;
+    --mtu)
+        is_digit "$2" || error_and_exit "Invalid $1 value: $2"
+        [ "$2" -ge 576 ] && [ "$2" -le 9000 ] || error_and_exit "Invalid $1 value: $2"
+        mtu=$2
+        shift 2
         ;;
     --no-auto-drivers)
         no_auto_drivers=1
